@@ -39,7 +39,6 @@ jobsubmit/
 │   └── jobsubmit
 ├── docs
 │   └── jobsubmit_manual.tex
-├── logs
 ├── tests
 │   └── cmd.lst
 ├── tools
@@ -167,12 +166,21 @@ echo "Job 4"
 
 ## Output Files
 
+Each run with at least one selected job writes a timestamped
+`jobsubmit.<timestamp>.log` in the current working directory. It records
+the Jobsubmit version, then mirrors the console progress and final summary.
+Each message is flushed immediately so you can follow a run in progress.
+If the log cannot be created, Jobsubmit prints a warning and continues
+to report progress on the console.
+
 For each executed job:
 
 * `stdout/<cmdfile>_line_<N>.out`
 * `stderr/<cmdfile>_line_<N>.err`
 
-These files allow post-run inspection and debugging.
+Command output stays in these separate files. Use `--cleanup` to remove
+the output directories and keep the run logs, or `--fullcleanup` to
+remove both the output directories and `jobsubmit.*.log` files.
 
 
 

@@ -19,6 +19,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #===========================================================================================================================
 
+import logging
 import os
 import sys
 import subprocess
@@ -132,15 +133,35 @@ def run_jobs(file_path, lines_to_run):
     for d in ["stdout", "stderr"]:
         Path(d).mkdir(exist_ok=True)
 
+    if not lines_to_run:
+        return run_workflows(file_path, commands, lines_to_run, print)
+
+    # Keep the handlers local to this run. Each message is flushed immediately.
+    log_path = Path(f"jobsubmit.{datetime.now():%y%m%d%H%M%S%f}.log")
+    try:
+        log_file = log_path.open("x", encoding="utf-8")
+    except OSError as exc:
+        print(f"Warning: could not create {log_path}: {exc}", file=sys.stderr)
+        return run_workflows(file_path, commands, lines_to_run, print)
+
+    with log_file:
+        logger = logging.Logger("jobsubmit", logging.INFO)
+        logger.addHandler(logging.StreamHandler(log_file))
+        logger.info("jobsubmit %d.%d.%d", *VERSION)
+        logger.addHandler(logging.StreamHandler(sys.stdout))
+        run_workflows(file_path, commands, lines_to_run, logger.info)
+
+
+def run_workflows(file_path, commands, lines_to_run, report):
     # --- Program start header ---
-    print("="*70)
+    report("="*70)
     now = datetime.now()
-    print(">>> Jobsubmit Started")
-    print(f"Date: {now.date()}")
-    print(f"Time: {now.time().strftime('%H:%M:%S')}")
-    print(f"Input file: {file_path}")
-    print(f"Total workflows queued: {len(lines_to_run)}")
-    print("-"*70)
+    report(">>> Jobsubmit Started")
+    report(f"Date: {now.date()}")
+    report(f"Time: {now.time().strftime('%H:%M:%S')}")
+    report(f"Input file: {file_path}")
+    report(f"Total workflows queued: {len(lines_to_run)}")
+    report("-"*70)
 
     workflow_summary = []
     completed, failed = 0, 0
@@ -152,7 +173,7 @@ def run_jobs(file_path, lines_to_run):
 
         start_time = time.time()
         start_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        print(f"[Workflow #{idx}] STARTED at {start_ts}")
+        report(f"[Workflow #{idx}] STARTED at {start_ts}")
 
         pid = None
         status = "Failed"
@@ -163,7 +184,7 @@ def run_jobs(file_path, lines_to_run):
                 use_shell = os.name != 'nt'
                 proc = subprocess.Popen(cmd, shell=use_shell, stdout=fout, stderr=ferr)
                 pid = proc.pid
-                print(f"PID: {pid}")
+                report(f"PID: {pid}")
                 proc.wait()
                 exit_code = proc.returncode
 
@@ -178,9 +199,9 @@ def run_jobs(file_path, lines_to_run):
                 status = "Failed"
                 failed += 1
 
-            print(f"[Workflow #{idx}] {status} at {end_ts}")
-            print(f"Duration: {duration} | Exit code: {exit_code}")
-            print("-"*70)
+            report(f"[Workflow #{idx}] {status} at {end_ts}")
+            report(f"Duration: {duration} | Exit code: {exit_code}")
+            report("-"*70)
 
         except KeyboardInterrupt:
             end_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -188,8 +209,8 @@ def run_jobs(file_path, lines_to_run):
             status = "Aborted"
             exit_code = "-"
             failed += 1
-            print(f"[Workflow #{idx}] Aborted due to keyboard interrupt")
-            print("-"*70)
+            report(f"[Workflow #{idx}] Aborted due to keyboard interrupt")
+            report("-"*70)
             break
         except Exception as e:
             end_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -197,8 +218,8 @@ def run_jobs(file_path, lines_to_run):
             status = "Error"
             exit_code = "-"
             failed += 1
-            print(f"[Workflow #{idx}] Aborted due to unexpected error: {e}")
-            print("-"*70)
+            report(f"[Workflow #{idx}] Aborted due to unexpected error: {e}")
+            report("-"*70)
 
         workflow_summary.append({
             "Workflow": idx,
@@ -215,21 +236,21 @@ def run_jobs(file_path, lines_to_run):
     workflow_summary.sort(key=lambda x: 0 if x['Status'] != "Failed" else -1, reverse=True)
 
     # --- Print summary table ---
-    print("\n====================== Workflow Summary ======================")
-    print(f"| {'WF#':<4} | {'Line':<4} | {'PID':<7} | {'Status':<10} | {'Exit':<4} | {'Start':<19} | {'End':<19} | {'Duration':<10} |")
-    print("|" + "-"*4 + "|" + "-"*6 + "|" + "-"*9 + "|" + "-"*12 + "|" + "-"*6 + "|" + "-"*21 + "|" + "-"*21 + "|" + "-"*12 + "|")
+    report("\n====================== Workflow Summary ======================")
+    report(f"| {'WF#':<4} | {'Line':<4} | {'PID':<7} | {'Status':<10} | {'Exit':<4} | {'Start':<19} | {'End':<19} | {'Duration':<10} |")
+    report("|" + "-"*4 + "|" + "-"*6 + "|" + "-"*9 + "|" + "-"*12 + "|" + "-"*6 + "|" + "-"*21 + "|" + "-"*21 + "|" + "-"*12 + "|")
     for w in workflow_summary:
         pid_str = str(w['PID']) if w['PID'] is not None else "-"
         exit_str = str(w['Exit']) if w['Exit'] is not None else "-"
-        print(f"| {w['Workflow']:<4} | {w['Line']:<4} | {pid_str:<7} | {w['Status']:<10} | {exit_str:<4} | {w['Start']:<19} | {w['End']:<19} | {w['Duration']:<10} |")
-    print("-"*90)
-    print(f"Total workflows queued : {len(lines_to_run)}")
-    print(f"Completed workflows    : {completed}")
-    print(f"Failed workflows       : {failed}")
-    print(f"Pending workflows      : {len(lines_to_run) - completed - failed}")
-    print("="*70)
-    print(">>> Jobsubmit Completed")
-    print("="*70)
+        report(f"| {w['Workflow']:<4} | {w['Line']:<4} | {pid_str:<7} | {w['Status']:<10} | {exit_str:<4} | {w['Start']:<19} | {w['End']:<19} | {w['Duration']:<10} |")
+    report("-"*90)
+    report(f"Total workflows queued : {len(lines_to_run)}")
+    report(f"Completed workflows    : {completed}")
+    report(f"Failed workflows       : {failed}")
+    report(f"Pending workflows      : {len(lines_to_run) - completed - failed}")
+    report("="*70)
+    report(">>> Jobsubmit Completed")
+    report("="*70)
 
 
 def main():
